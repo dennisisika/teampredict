@@ -7,6 +7,9 @@ const port = process.env.PORT || 3001
 const apiBase = process.env.FOOTBALL_API_BASE || 'https://apiv3.apifootball.com'
 const cache = new Map()
 const CACHE_TTL_MS = Number(process.env.API_CACHE_TTL_MS || 5 * 60 * 1000)
+const BSD_BASE = 'https://sports.bzzoiro.com/api/v2'
+const LIVE_CACHE_TTL_MS = 15000
+let liveCache = { createdAt: 0, value: null }
 
 app.use(cors())
 app.use(express.json())
@@ -64,10 +67,35 @@ async function handleApi(request, response, action, params = {}) {
   }
 }
 
+app.get('/api/live', async (_request, response) => {
+  try {
+    if (!process.env.BSD_API_TOKEN) return response.status(503).json({ error: 'BSD_API_TOKEN is not configured on the server.' })
+    if (liveCache.value && Date.now() - liveCache.createdAt < LIVE_CACHE_TTL_MS) {
+      response.set('X-TeamPredict-Cache', 'HIT')
+      return response.json(liveCache.value)
+    }
+    const upstream = await fetch(BSD_BASE + '/events/live/', {
+      headers: { Authorization: 'Token ' + process.env.BSD_API_TOKEN, Accept: 'application/json' }
+    })
+    const payload = await upstream.json().catch(() => ({}))
+    if (!upstream.ok) {
+      const message = payload.detail || payload.error || ('Bzzoiro API request failed (' + upstream.status + ').')
+      return response.status(upstream.status).json({ error: message, providerStatus: upstream.status })
+    }
+    liveCache = { createdAt: Date.now(), value: payload }
+    response.set('X-TeamPredict-Cache', 'MISS')
+    response.json(payload)
+  } catch (error) {
+    response.status(502).json({ error: error.message || 'Unable to retrieve live matches from Bzzoiro.' })
+  }
+})
+
 app.get('/api/health', (_request, response) => {
   response.json({
-    ready: Boolean(process.env.FOOTBALL_API_KEY),
-    provider: 'API-Football',
+    ready: Boolean(process.env.FOOTBALL_API_KEY || process.env.BSD_API_TOKEN),
+    provider: 'Bzzoiro + API-Football fixtures',
+    liveReady: Boolean(process.env.BSD_API_TOKEN),
+    liveCacheTtlMs: LIVE_CACHE_TTL_MS,
     cacheTtlMs: CACHE_TTL_MS
   })
 })
