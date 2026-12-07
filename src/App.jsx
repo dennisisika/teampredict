@@ -45,6 +45,21 @@ function forecast(home, away) {
 }
 const factorial = (n) => n < 2 ? 1 : n * factorial(n - 1)
 
+function LiveMatchCard({ match }) {
+  const home = match.home_team || match.home || match.homeTeam || {}
+  const away = match.away_team || match.away || match.awayTeam || {}
+  const homeName = typeof home === 'string' ? home : home.name || home.team_name || match.home_team_name || 'Home'
+  const awayName = typeof away === 'string' ? away : away.name || away.team_name || match.away_team_name || 'Away'
+  const homeScore = match.home_score ?? match.score?.home ?? match.match_hometeam_score ?? '–'
+  const awayScore = match.away_score ?? match.score?.away ?? match.match_awayteam_score ?? '–'
+  const minute = match.current_minute ?? match.minute ?? match.time?.minute
+  const period = match.period || match.status_detail || match.status || 'LIVE'
+  return <article className="live-card">
+    <div className="live-meta"><span className="live-dot" /> <span>{String(period).replaceAll('_', ' ')}</span><span>{minute != null ? minute + "'" : 'LIVE'}</span></div>
+    <div className="live-score-row"><strong>{homeName}</strong><b>{homeScore} – {awayScore}</b><strong>{awayName}</strong></div>
+    <small>{match.league_name || match.competition_name || match.league?.name || 'Football'}</small>
+  </article>
+}
 function MatchCard({ match, onAnalyze }) {
   const [home, away] = teams(match)
   const time = match.match_time || match.event_date?.slice(11, 16) || '--:--'
@@ -56,6 +71,9 @@ function MatchCard({ match, onAnalyze }) {
 function App() {
   const [page, setPage] = useState('dashboard')
   const [events, setEvents] = useState([])
+  const [liveMatches, setLiveMatches] = useState([])
+  const [liveLoading, setLiveLoading] = useState(true)
+  const [liveError, setLiveError] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [selectedMatch, setSelectedMatch] = useState(null)
@@ -63,6 +81,20 @@ function App() {
   const [analysis, setAnalysis] = useState({ loading: false, error: '', home: null, away: null, h2h: [] })
 
   useEffect(() => { loadEvents() }, [date])
+  useEffect(() => {
+      let active = true
+      const refresh = async () => {
+        try {
+          const data = await api('/api/live')
+          const matches = Array.isArray(data) ? data : list(data?.results || data?.events || data?.data)
+          if (active) { setLiveMatches(matches); setLiveError('') }
+        } catch (err) { if (active) setLiveError(err.message) }
+        finally { if (active) setLiveLoading(false) }
+      }
+      refresh()
+      const timer = setInterval(refresh, 15000)
+      return () => { active = false; clearInterval(timer) }
+    }, [])
   useEffect(() => {
     if (page !== 'analysis' || !selectedMatch) return
     const [homeTeam, awayTeam] = teams(selectedMatch)
@@ -94,10 +126,10 @@ function App() {
   const h2h = analysis.h2h
   return <div className="app">
     <header className="nav"><button className="brand" onClick={() => setPage('dashboard')}><span className="brand-mark">T</span><span>Team<span>Predict</span></span></button>
-      <nav>{['dashboard', 'matches', 'teams', 'leagues'].map(item => <button key={item} className={page === item ? 'nav-link active' : 'nav-link'} onClick={() => setPage(item)}>{item[0].toUpperCase() + item.slice(1)}</button>)}</nav><div className="status"><span /> Live data</div></header>
+      <nav>{['dashboard', 'matches', 'teams', 'leagues'].map(item => <button key={item} className={page === item ? 'nav-link active' : 'nav-link'} onClick={() => setPage(item)}>{item[0].toUpperCase() + item.slice(1)}</button>)}</nav><div className="status"><span /> {liveMatches.length} live</div></header>
     <main>
       {page === 'dashboard' && <><section className="hero"><div><p className="eyebrow">FOOTBALL INTELLIGENCE</p><h1>See the game<br/><em>before it starts.</em></h1><p className="hero-copy">TeamPredict turns match data into clear team-performance insights and forecasts.</p><button className="primary-button" onClick={() => setPage('matches')}>Explore matches →</button></div><div className="hero-panel"><div className="panel-label">TODAY'S SIGNAL</div><div className="signal-row"><span>Matches available</span><strong>{events.length}</strong></div><div className="signal-row"><span>Data source</span><strong>API-Football</strong></div><div className="signal-row"><span>Analysis engine</span><strong>TeamPredict</strong></div></div></section>
-        <section className="section"><div className="section-head"><div><p className="eyebrow">TODAY</p><h2>Featured matches</h2></div><button className="text-button" onClick={() => setPage('matches')}>View all →</button></div>{loading && <div className="empty">Loading today's fixtures…</div>}{error && <div className="error">{error}</div>}{!loading && !error && <div className="match-grid">{headline.map((m,i)=><MatchCard key={m.match_id||i} match={m} onAnalyze={analyze}/>)}{!headline.length&&<div className="empty">No fixtures returned for this date.</div>}</div>}</section></>}
+        <section className="section live-section">  <div className="section-head"><div><p className="eyebrow">LIVE CENTRE</p><h2>Live scores <span className="live-count">{liveMatches.length}</span></h2></div><span className="live-refresh">Auto-refresh · 15s</span></div>  {liveLoading && <div className="empty">Connecting to live scores…</div>}  {liveError && <div className="error">{liveError}</div>}  {!liveLoading && !liveError && <div className="live-grid">{liveMatches.map((m,i)=><LiveMatchCard key={m.id || m.event_id || i} match={m}/>)}{!liveMatches.length && <div className="empty">No matches are live right now.</div>}</div>}</section><section className="section"><div className="section-head"><div><p className="eyebrow">TODAY</p><h2>Featured matches</h2></div><button className="text-button" onClick={() => setPage('matches')}>View all →</button></div>{loading && <div className="empty">Loading today's fixtures…</div>}{error && <div className="error">{error}</div>}{!loading && !error && <div className="match-grid">{headline.map((m,i)=><MatchCard key={m.match_id||i} match={m} onAnalyze={analyze}/>)}{!headline.length&&<div className="empty">No fixtures returned for this date.</div>}</div>}</section></>}
       {page === 'matches' && <section className="page-section"><div className="page-heading"><p className="eyebrow">MATCH CENTRE</p><h1>Fixtures & analysis</h1><p>Browse matches and open any fixture for deeper analysis.</p></div><div className="filters"><label>Date <input type="date" value={date} onChange={e=>setDate(e.target.value)}/></label></div>{loading&&<div className="empty">Loading fixtures…</div>}{error&&<div className="error">{error}</div>}{!loading&&!error&&<div className="match-grid">{events.map((m,i)=><MatchCard key={m.match_id||i} match={m} onAnalyze={analyze}/>)}</div>}</section>}
       {page === 'analysis' && <section className="page-section"><button className="back-button" onClick={()=>setPage('matches')}>← Back to matches</button><div className="page-heading"><p className="eyebrow">MATCH ANALYSIS</p><h1>{homeTeam.team_name||'Home'} <span>vs</span> {awayTeam.team_name||'Away'}</h1><p>Recent completed results from the last 120 days. TeamPredict's estimate uses goals from those results and is not a bookmaker forecast.</p></div>
         {analysis.loading&&<div className="empty">Gathering recent results and head-to-head data…</div>}{analysis.error&&<div className="error">{analysis.error}</div>}
